@@ -216,6 +216,101 @@ func TestLoadInlineValidation(t *testing.T) {
 	}
 }
 
+func TestLoadRejectsHostWithSchemePortOrUser(t *testing.T) {
+	cases := []struct {
+		name    string
+		host    string
+		wantErr []string
+	}{
+		{"scheme", "sftp://localhost", []string{"input 'host' must be a bare hostname or IP address", "remove the scheme", "'port' input"}},
+		{"port", "localhost:2222", []string{"input 'host' must be a bare hostname or IP address", "put the port into the 'port' input"}},
+		{"user", "user@localhost", []string{"remove the user", "'username' input"}},
+		{"path", "localhost/uploads", []string{"input 'host' must be a bare hostname or IP address", "hostname or IP address only"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			setBaseEnv(t)
+			t.Setenv("EASYSFTP_HOST", tc.host)
+			_, err := Load()
+			if err == nil {
+				t.Fatalf("expected host %q to be rejected", tc.host)
+			}
+			for _, want := range tc.wantErr {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error should contain %q, got %v", want, err)
+				}
+			}
+		})
+	}
+}
+
+func TestLoadAcceptsIPv6HostAndStripsBrackets(t *testing.T) {
+	cases := []struct {
+		host string
+		want string
+	}{
+		{"::1", "::1"},
+		{"2001:db8::1", "2001:db8::1"},
+		{"[::1]", "::1"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.host, func(t *testing.T) {
+			setBaseEnv(t)
+			t.Setenv("EASYSFTP_HOST", tc.host)
+			cfg, err := Load()
+			if err != nil {
+				t.Fatalf("expected %q to be accepted, got %v", tc.host, err)
+			}
+			if cfg.Server != tc.want {
+				t.Errorf("expected Server %q, got %q", tc.want, cfg.Server)
+			}
+		})
+	}
+}
+
+func TestLoadConfigModeRejectsInvalidHost(t *testing.T) {
+	setConfigModeEnv(t, `version: 3
+connection:
+  host: localhost:2222
+  username: deploy
+  host_key: SHA256:abc
+deployments:
+  website:
+    source: ./dist/
+    target: /www/
+`)
+	_, err := Load()
+	if err == nil ||
+		!strings.Contains(err.Error(), "'connection.host' must be a bare hostname or IP address") ||
+		!strings.Contains(err.Error(), "'connection.port'") {
+		t.Fatalf("expected a host syntax error naming connection.host and connection.port, got %v", err)
+	}
+}
+
+func TestLoadConfigModeRejectsInvalidProxyHost(t *testing.T) {
+	setConfigModeEnv(t, `version: 3
+connection:
+  host: sftp.internal.example.com
+  username: deploy
+  host_key: SHA256:abc
+  proxy:
+    host: sftp://bastion.example.com
+    username: jumper
+    host_key: SHA256:jump
+deployments:
+  website:
+    source: ./dist/
+    target: /www/
+`)
+	t.Setenv("EASYSFTP_PROXY_PASSWORD", "jump-pw")
+	_, err := Load()
+	if err == nil ||
+		!strings.Contains(err.Error(), "'connection.proxy.host' must be a bare hostname or IP address") ||
+		!strings.Contains(err.Error(), "'connection.proxy.port'") {
+		t.Fatalf("expected a proxy host syntax error naming connection.proxy.host and connection.proxy.port, got %v", err)
+	}
+}
+
 func TestLoadMissingSourceErrorExplainsTheFix(t *testing.T) {
 	setBaseEnv(t)
 	t.Setenv("EASYSFTP_SOURCE", "")

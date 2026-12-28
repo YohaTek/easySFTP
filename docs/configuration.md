@@ -43,7 +43,7 @@ Everything else has a sensible default.
 
 | Input | Required | Default | Description |
 |---|---|---|---|
-| `host` | ✅ | - | Hostname or IP of the SFTP server. |
+| `host` | ✅ | - | Hostname or IP of the SFTP server, without a scheme, port or user (put the port in `port`). |
 | `port` | | `22` | SSH port. |
 | `username` | ✅ | - | Username for authentication. |
 | `password` | ¹ | - | Password, offered through SSH password and single-prompt keyboard-interactive authentication. **Use a secret.** |
@@ -200,7 +200,7 @@ sync:
 
 | Field | Required | Default | Description |
 |---|---|---|---|
-| `host` | ✅ | - | Hostname or IP of the SFTP server. |
+| `host` | ✅ | - | Hostname or IP of the SFTP server, without a scheme, port or user (put the port in `connection.port`). |
 | `port` | | `22` | SSH port. |
 | `username` | ✅ | - | Username for authentication. |
 | `host_key` | ³ | - | SHA256 fingerprint(s): one per line, or as a YAML list. |

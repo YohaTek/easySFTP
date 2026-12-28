@@ -14,6 +14,7 @@ package config
 import (
 	"fmt"
 	"io/fs"
+	"net"
 	"os"
 	"path"
 	"strconv"
@@ -568,7 +569,17 @@ func (c *Config) validate() error {
 	case c.Safety.MaxDeletes < 0:
 		return fmt.Errorf("safety.max_deletes must not be negative, got %d", c.Safety.MaxDeletes)
 	}
+	server, err := c.validateHostValue(c.Server, "host", "connection.host")
+	if err != nil {
+		return err
+	}
+	c.Server = server
 	if p := c.Proxy; p != nil {
+		proxyHost, err := c.validateHostValue(p.Server, "connection.proxy.host", "connection.proxy.host")
+		if err != nil {
+			return err
+		}
+		p.Server = proxyHost
 		switch {
 		case p.Username == "":
 			return fmt.Errorf("config %q: 'connection.proxy.username' is required", c.ConfigPath)
@@ -587,6 +598,101 @@ func (c *Config) validate() error {
 		return err
 	}
 	return nil
+}
+
+// validateHostValue checks that host is a bare hostname or IP address with no
+// scheme, port, user or path. Such a value would otherwise be handed to the
+// resolver as written and only fail after the full retry backoff (issue #389).
+// Brackets around an IPv6 address are accepted and removed; the returned value
+// is what the dialer should use. input and field name the setting in inline
+// mode and config mode respectively, mirroring requiredIn.
+func (c *Config) validateHostValue(host, input, field string) (string, error) {
+	if normalized, ok := bareHost(host); ok {
+		return normalized, nil
+	}
+	option := "'" + input + "'"
+	port := "the 'port' input"
+	username := "the 'username' input"
+	if c.ConfigPath != "" {
+		prefix := strings.TrimSuffix(field, "host")
+		option = "'" + field + "'"
+		port = "'" + prefix + "port'"
+		username = "'" + prefix + "username'"
+	}
+	var hint string
+	switch {
+	case strings.Contains(host, "://"):
+		hint = fmt.Sprintf("remove the scheme and put the port into %s", port)
+	case strings.Contains(host, "@"):
+		hint = fmt.Sprintf("remove the user and put the username into %s", username)
+	case strings.ContainsAny(host, "[]"):
+		hint = "use the bare IPv6 address without brackets and without a port"
+	case strings.ContainsAny(host, `/\`):
+		hint = "use the hostname or IP address only"
+	case strings.Contains(host, ":"):
+		hint = fmt.Sprintf("put the port into %s", port)
+	default:
+		hint = "use a hostname or IP address only"
+	}
+	if c.ConfigPath != "" {
+		return "", fmt.Errorf("config %q: %s must be a bare hostname or IP address, got %q; %s", c.ConfigPath, option, host, hint)
+	}
+	return "", fmt.Errorf("input %s must be a bare hostname or IP address, got %q; %s", option, host, hint)
+}
+
+// bareHost reports whether host is a hostname or IP address with no scheme,
+// port, user or path. Surrounding brackets around an IPv6 address are accepted
+// and removed, since ssh.Dial adds its own brackets around IPv6 hosts. The
+// returned string is what should be dialed.
+func bareHost(host string) (string, bool) {
+	if ip := net.ParseIP(host); ip != nil {
+		return host, true
+	}
+	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		inner := host[1 : len(host)-1]
+		if ip := net.ParseIP(inner); ip != nil && strings.Contains(inner, ":") {
+			return inner, true
+		}
+		return host, false
+	}
+	if !isHostname(host) {
+		return host, false
+	}
+	return host, true
+}
+
+// isHostname reports whether s is a hostname: dot-separated labels of ASCII
+// letters, digits, hyphens and underscores, each 1 to 63 bytes, with an
+// optional trailing dot. A dotted value made only of digits and dots is an
+// IPv4 literal, so it must already have parsed as an IP address.
+func isHostname(s string) bool {
+	if s == "" || len(s) > 253 {
+		return false
+	}
+	s = strings.TrimSuffix(s, ".")
+	if s == "" {
+		return false
+	}
+	allNumeric := true
+	for _, label := range strings.Split(s, ".") {
+		if len(label) == 0 || len(label) > 63 {
+			return false
+		}
+		for i := 0; i < len(label); i++ {
+			ch := label[i]
+			switch {
+			case ch >= 'a' && ch <= 'z', ch >= 'A' && ch <= 'Z', ch == '-', ch == '_':
+				allNumeric = false
+			case ch >= '0' && ch <= '9':
+			default:
+				return false
+			}
+		}
+	}
+	if allNumeric && strings.Contains(s, ".") {
+		return false
+	}
+	return true
 }
 
 // checkSyncTargets refuses two sync deployments whose targets normalize to
